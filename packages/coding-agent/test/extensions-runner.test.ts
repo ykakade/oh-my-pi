@@ -1263,6 +1263,69 @@ describe("ExtensionRunner", () => {
 			}
 		});
 
+		it("uses the configured session_stop timeout instead of the generic handler cap", async () => {
+			const { runner, errors } = await setup(
+				{ "hang.ts": hang("session_stop") },
+				{ settings: Settings.isolated({ "extensionHandlers.sessionStopTimeoutMs": 10 }) },
+			);
+			// A generic cap the test would never tolerate: pulling from the wrong knob balloons the wall clock.
+			testSetExtensionHandlerTimeoutMs(10_000);
+
+			const startedAt = performance.now();
+			const result = await runner.emitSessionStop({
+				messages: [],
+				turn_id: 0,
+				session_id: "session-123",
+				stop_hook_active: false,
+				signal: new AbortController().signal,
+			});
+			const elapsedMs = performance.now() - startedAt;
+
+			expect(result).toBeUndefined();
+			expect(elapsedMs).toBeGreaterThanOrEqual(8);
+			expect(elapsedMs).toBeLessThan(500);
+			expect(errors).toEqual([timedOut(extPath("hang.ts"), "session_stop", 10)]);
+		});
+
+		it("falls back to the default session_stop timeout for invalid configured values", async () => {
+			const { loaded } = await setup({ "hang.ts": hang("session_stop") });
+			for (const [index, yamlValue] of ["0", "-1", ".nan", ".inf"].entries()) {
+				const overlayPath = path.join(tempDir.path(), `invalid-stop-timeout-${index}.yml`);
+				fs.writeFileSync(overlayPath, `extensionHandlers:\n  sessionStopTimeoutMs: ${yamlValue}\n`);
+				const settings = await Settings.loadIsolated({
+					inMemory: true,
+					cwd: tempDir.path(),
+					configFiles: [overlayPath],
+				});
+				const runner = makeRunner(loaded, { settings });
+				const errors = collectErrors(runner);
+				vi.useFakeTimers();
+				let settled = false;
+				const stop = runner
+					.emitSessionStop({
+						messages: [],
+						turn_id: index,
+						session_id: "session-123",
+						stop_hook_active: false,
+						signal: new AbortController().signal,
+					})
+					.then(result => {
+						settled = true;
+						return result;
+					});
+				vi.advanceTimersByTime(EXTENSION_HANDLER_TIMEOUT_MS - 1);
+				await Promise.resolve();
+				expect(settled).toBe(false);
+				vi.advanceTimersByTime(1);
+				await Promise.resolve();
+				await Promise.resolve();
+				vi.advanceTimersByTime(0);
+				expect(await stop).toBeUndefined();
+				expect(errors).toEqual([timedOut(extPath("hang.ts"), "session_stop", EXTENSION_HANDLER_TIMEOUT_MS)]);
+				vi.useRealTimers();
+			}
+		});
+
 		it("fails closed when a tool_call handler registration cannot activate", async () => {
 			const { runner, errors } = await setup({ "registration.ts": registerOn("tool_call") });
 			runner.onToolRegistered(async () => {

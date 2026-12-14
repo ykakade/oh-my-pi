@@ -377,6 +377,7 @@ handlers have a 30-second budget; `session_shutdown` handlers run concurrently
 with a 2-second budget. `tool_call` uses
 `extensionHandlers.toolCallTimeoutMs` (default 30,000 ms), pauses that budget while
 waiting for extension UI dialogs, and fails closed on an error or timeout.
+`session_stop` uses `extensionHandlers.sessionStopTimeoutMs` (default 30,000 ms).
 Raw detached callbacks remain outside this isolation; use the managed timers
 described in [Extensions](./extensions.md#background-work-ctxsetinterval--ctxsettimeout).
 

@@ -140,6 +140,7 @@ import type { ExtensionUISearchSource } from "./search-select";
 
 import {
 	cfgExtensionAssistantTextRenderers,
+	cfgExtensionHandlersSessionStopTimeoutMs,
 	cfgExtensionHandlersToolCallTimeoutMs,
 	cfgExtensionTranscriptPresenters,
 } from "../settings";
@@ -2470,6 +2471,19 @@ export class ExtensionRunner {
 		return result;
 	}
 
+	/**
+	 * Per-event handler budget with session settings applied. `session_stop`
+	 * handlers can run real work (review or verdict steps) before the session
+	 * may stop, so `extensionHandlers.sessionStopTimeoutMs` overrides the
+	 * generic cap for them.
+	 */
+	#handlerTimeoutForEvent(eventType: string): number {
+		if (eventType === "session_stop" && this.settings) {
+			return normalizeHandlerTimeout(cfgExtensionHandlersSessionStopTimeoutMs.get(this.settings));
+		}
+		return handlerTimeoutForEvent(eventType);
+	}
+
 	async #emitTo<TEvent extends RunnerEmitEvent>(
 		extensions: readonly Extension[],
 		event: TEvent,
@@ -2496,7 +2510,7 @@ export class ExtensionRunner {
 			return result as RunnerEmitResult<TEvent>;
 		}
 
-		const timeoutMs = handlerTimeoutForEvent(event.type);
+		const timeoutMs = this.#handlerTimeoutForEvent(event.type);
 		const signal =
 			RELEASING_SIGNAL_EVENTS[event.type] && "signal" in event && event.signal instanceof AbortSignal
 				? event.signal
